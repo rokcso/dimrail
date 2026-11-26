@@ -4,6 +4,26 @@
 
 规则集是列表型规则（域名 / IP 段），按需维护；日常“哪个域名走哪个组”的规则直接在 `configs/clash.yaml` 的 `rules:` 段里改。
 
+## 规则顺序：fake-ip 会改变 IP 规则看到的东西
+
+模板开了 `dns.enhanced-mode: fake-ip`（`198.18.0.0/16`）。TUN / DNS 劫持生效时，套用 DNS 的域名只会拿到 fake IP，所以：
+
+- **域名规则（`GEOSITE` / `RULE-SET` domain / `DOMAIN-*`）必须排在 IP 规则之前。**
+- **IP 规则看到的是 fake IP，不是真实 IP。** `GEOIP,CN` 对这类域名事实上永远不匹配，国内站靠 `GEOSITE,cn` 和 `direct` 规则集兜。
+- **`lancidr` 含 `198.18.0.0/15`，和 fake-ip 段重叠。** 所以 `rules` 里 fake-ip 段要先单独兜一条 `IP-CIDR,198.18.0.0/16,默认线路`，抢在 `RULE-SET,lancidr` 前面；否则没命中域名规则的域名会被判成内网直连，连 `198.18.x.x` 必然超时（表现是“该走代理的全打不开”）。
+- 改 `dns.fake-ip-range` 时记得同步那条兜底规则；配了 `fake-ip-range6` 也要补对应的 `IP-CIDR6`。
+
+这些约束由 `test/config-template.test.ts` 守着（改错顺序会让测试挂，而不是等上线后才在手机上发现）。
+
+## Google 为什么必须单独一条规则集
+
+`google` 规则集（geosite/google.list）覆盖 `+.google.com`、`+.gstatic.com`、`+.googleapis.com`、`+.googleusercontent.com`，必须排在 `direct` 之前、流媒体之后：
+
+- **排在 `direct` 之前**：Loyalsoldier 的 `direct.txt` 把 `ssl.gstatic.com`、`www.gstatic.com` 等显式列为国内直连。Google 登录页和 Gemini 的静态资源正好落在这些域名上，于是出现「页面能打开、点账号没反应」「图标转圈」——**页面走代理、资源挂直连**。
+- **排在流媒体之后**：google.list 含 `+.youtube.com` / `+.youtu.be`，抢在前面会把 YouTube 从「流媒体」组里拿走。
+
+同样地，新增任何“某一类服务要整体走一个组”的需求，都要检查它和 `direct`、流媒体、`ai-offshore` 的先后关系，并在测试里把这个顺序钉住。
+
 ## 规则集来源策略
 
 **优先使用第三方维护的高质量规则集，第三方没有的才自维护。** 当前来源：
@@ -11,7 +31,7 @@
 | 来源 | 覆盖的规则集 | 更新频率 | 说明 |
 | --- | --- | --- | --- |
 | [Loyalsoldier/clash-rules](https://github.com/Loyalsoldier/clash-rules) | `direct`（国内直连补充）、`lancidr`（局域网/保留 IP） | 约每日 | Clash 生态标准规则集，约 27.9k stars；文件为 YAML payload 格式（`+.` 前缀表示后缀匹配） |
-| [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) | `apple-cn`、`apple`、`github`、`openai`、`anthropic`、`telegram`（+ `telegram-cidr` IP 段）、`spotify`、`youtube`、`netflix`、`disney`、`primevideo`、`hbo` | 每日 | 基于 v2fly domain-list-community，每日更新；文件为纯文本 list（`format: text`），`+.` 前缀=后缀匹配 |
+| [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) | `apple-cn`、`apple`、`github`、`google`、`openai`、`anthropic`、`telegram`（+ `telegram-cidr` IP 段）、`spotify`、`youtube`、`netflix`、`disney`、`primevideo`、`hbo` | 每日 | 基于 v2fly domain-list-community，每日更新；文件为纯文本 list（`format: text`），`+.` 前缀=后缀匹配 |
 | 自维护（本目录） | `ai-offshore.yaml`（AI 长尾） | 手动 | 第三方没有对应的合并规则集时才保留自维护 |
 
 **不采用 blackmatrix7/ios_rule_script 的原因**：其文件按单个厂商拆分（OpenAI、Claude、Gemini、Copilot…），且含 `DOMAIN-KEYWORD`/`IP-CIDR` 混合条目（须用 `behavior: classical`），逐个引入会使配置碎片化；我们需要的分类（Apple/GitHub/AI 头部/流媒体）meta-rules-dat 已覆盖。若未来需要单独路由某个厂商（如仅将 OpenAI 走某线路），可再单独引入。
