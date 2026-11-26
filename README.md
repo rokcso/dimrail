@@ -22,6 +22,12 @@
 新建配置时会把**当时的基础配置文本复制一份**进去，之后改基础配置不影响已经存在的配置。
 每份配置有自己的 token，泄漏只影响那一份，也可以就地重新生成链接。
 
+模板/基础配置后来改过的，不用删配置重建：配置页右上角的「更多操作 → 同步默认配置」
+会把这份配置的 YAML 整段换成当前默认配置，**id、token、名称、节点来源都不变**，
+所以订阅链接不变、客户端不用重新导入。点开会先给出逐行 diff（+新增 / −删除），
+确认后才写。守门条件：默认配置必须是合法 YAML 且带 `# __PROXY_PROVIDERS__` 标记，
+否则拒绝（整段替换会把节点注入弄没），另外带乐观并发检查（别处改过就 409）。
+
 ## 机场
 
 机场（订阅链接）也在 `/admin/airports` 里管理：贴链接 → 立刻拉一次 → 节点存进 D1。
@@ -73,6 +79,7 @@ GET  /api/configs/<id>            读取一份配置
 PUT  /api/configs/<id>            保存（YAML / 名字 / 节点来源 poolId）
 DELETE /api/configs/<id>          删除
 POST /api/configs/<id>/token      重新生成订阅 token
+POST /api/configs/<id>/pull-base  把当前默认配置套用到这份配置（id/token/名称不变）
 
 GET  /api/airports                机场列表
 POST /api/airports                添加机场（顺手拉一次）

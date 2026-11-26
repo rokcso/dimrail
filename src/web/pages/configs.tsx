@@ -7,15 +7,19 @@ import {
   RiFileCopyLine,
   RiMore2Line,
   RiRefreshLine,
+  RiRestartLine,
 } from '@remixicon/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { diffLines } from '@/shared/diff';
 import type {
+  BaseConfigResponse,
   ConfigDetail,
   ConfigListResponse,
   ConfigSummary,
   NodePoolListResponse,
+  PullBaseResponse,
   SaveResponse,
   TokenResponse,
 } from '@/shared/schema';
@@ -72,6 +76,7 @@ export function ConfigsPage({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewYaml, setPreviewYaml] = useState('');
   const [previewError, setPreviewError] = useState('');
+  const [syncOpen, setSyncOpen] = useState(false);
   const copyTimer = useRef<number | null>(null);
   /** 已经同步进编辑器的配置 id：换节点来源会更新缓存，不该覆盖未保存的 YAML。 */
   const syncedConfigId = useRef<string | null>(null);
@@ -86,6 +91,13 @@ export function ConfigsPage({
   const pools = useQuery({
     queryKey: ['pools'],
     queryFn: () => api.get<NodePoolListResponse>('/api/pools', token),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+  const base = useQuery({
+    queryKey: ['base-config'],
+    queryFn: () => api.get<BaseConfigResponse>('/api/base-config', token),
     retry: false,
     refetchOnWindowFocus: false,
   });
@@ -228,6 +240,36 @@ export function ConfigsPage({
       if (err instanceof ApiError && err.status === 401) onReject();
     },
   });
+
+  const sync = useMutation({
+    mutationFn: () =>
+      api.post<PullBaseResponse>(`/api/configs/${activeId}/pull-base`, token, {
+        expectedUpdatedAt: loaded?.updatedAt ?? null,
+      }),
+    onSuccess: (data) => {
+      setYaml(data.config.yaml);
+      setSavedYaml(data.config.yaml);
+      setName(data.config.name);
+      setSavedName(data.config.name);
+      setNotices(data.notices);
+      setError('');
+      setSyncOpen(false);
+      queryClient.setQueryData<ConfigDetail>(['config', activeId], data.config);
+      void queryClient.invalidateQueries({ queryKey: ['configs'] });
+      void queryClient.invalidateQueries({ queryKey: ['base-config'] });
+    },
+    onError: (err: Error) => {
+      setError(err.message);
+      if (err instanceof ApiError && err.status === 401) onReject();
+    },
+  });
+
+  /** 预览按「已保存的内容 → 默认配置」算，也就是这次真的会被换掉的东西。 */
+  const syncDiff = useMemo(() => {
+    const next = base.data?.yaml;
+    if (!next || !loaded) return null;
+    return diffLines(savedYaml, next);
+  }, [base.data?.yaml, savedYaml, loaded]);
 
   const preview = useMutation({
     mutationFn: () => api.get<{ yaml: string }>(`/api/configs/${activeId}/preview`, token),
@@ -434,6 +476,21 @@ export function ConfigsPage({
                     <RiEyeLine className="size-3.5" />
                     预览订阅
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setSyncOpen(true)}
+                    disabled={sync.isPending || !base.data}
+                    title={
+                      syncDiff?.unchanged ? '已经和默认配置一致' : '用当前默认配置替换这份配置的 YAML'
+                    }
+                  >
+                    <RiRestartLine className="size-3.5" />
+                    同步默认配置
+                    {syncDiff && !syncDiff.unchanged && (
+                      <span className="ml-auto pl-3 text-[11px] tabular-nums text-muted-foreground">
+                        +{syncDiff.added} −{syncDiff.removed}
+                      </span>
+                    )}
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={confirmRegenerate} disabled={regenerate.isPending}>
                     <RiRefreshLine className="size-3.5" />
                     重新生成订阅链接
@@ -495,6 +552,93 @@ export function ConfigsPage({
           )}
         </div>
       )}
+
+      <DialogRoot
+        open={syncOpen}
+        onOpenChange={(open) => {
+          setSyncOpen(open);
+          if (open) base.refetch();
+        }}
+      >
+        <DialogContent className="max-w-3xl">
+          <div className="flex items-start justify-between gap-4">
+            <DialogTitle>同步默认配置</DialogTitle>
+            <DialogClose
+              render={
+                <Button type="button" variant="ghost" size="icon" aria-label="关闭">
+                  <RiCloseLine className="size-4" />
+                </Button>
+              }
+            />
+          </div>
+
+          <p className="mt-3 text-[12px] leading-relaxed text-muted-foreground">
+            把这份配置的 YAML 整段换成当前的默认配置。
+            <span className="text-foreground">订阅链接、token、名称、节点来源都不变</span>
+            ，所以客户端不需要重新导入。下面就是这个配置里会被改掉的行（− 删除 / + 新增）。
+          </p>
+
+          {dirty && (
+            <p className="mt-2 text-[12px] text-warning">
+              编辑器里还有未保存的修改，同步后会被覆盖（预览按已保存的内容计算）。
+            </p>
+          )}
+
+          {syncDiff === null ? (
+            <p className="mt-4 text-[12px] text-muted-foreground">载入默认配置…</p>
+          ) : syncDiff.unchanged ? (
+            <p className="mt-4 text-[12px] text-primary">
+              这份配置已经和默认配置完全一致，不需要同步。
+            </p>
+          ) : (
+            <pre className="mt-4 max-h-[52vh] overflow-auto rounded-control border-[0.5px] border-border bg-surface p-3 font-mono text-[11px] leading-relaxed">
+              {syncDiff.lines.slice(0, 600).map((line, index) => {
+                if (line.kind === 'gap') {
+                  return (
+                    <div key={index} className="text-muted-foreground/70 select-none">
+                      ⋯ {line.count} 行未变
+                    </div>
+                  );
+                }
+                const marker = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ';
+                return (
+                  <div
+                    key={index}
+                    className={cn(
+                      'whitespace-pre-wrap break-all',
+                      line.kind === 'add' && 'text-primary',
+                      line.kind === 'del' && 'text-danger opacity-80',
+                      line.kind === 'context' && 'text-muted-foreground/60',
+                    )}
+                  >
+                    {marker} {line.text || ' '}
+                  </div>
+                );
+              })}
+              {syncDiff.lines.length > 600 && (
+                <div className="text-muted-foreground select-none">⋯ 还有更多差异未展开</div>
+              )}
+            </pre>
+          )}
+
+          <DialogFooter className="mt-4">
+            <DialogClose
+              render={
+                <Button type="button" variant="outline">
+                  取消
+                </Button>
+              }
+            />
+            <Button
+              variant="primary"
+              onClick={() => sync.mutate()}
+              disabled={sync.isPending || !syncDiff || syncDiff.unchanged}
+            >
+              {sync.isPending ? '同步中…' : '用默认配置替换'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </DialogRoot>
 
       <DialogRoot
         open={previewOpen}

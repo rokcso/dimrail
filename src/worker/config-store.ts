@@ -2,6 +2,8 @@ import { CONFIG_TEMPLATE } from '../generated/config';
 import type { ConfigSummary } from '../shared/schema';
 import type { Bindings } from './env';
 import { generateId, generateToken } from './ids';
+import { hasProviderMarker } from './inject';
+import { validateConfig } from './validate';
 
 // 保持对外导出，测试与调用方仍从 config-store 取
 
@@ -226,6 +228,63 @@ export async function regenerateToken(env: Bindings, id: string): Promise<string
     .bind(token, id)
     .run();
   return (result.meta.changes ?? 0) > 0 ? token : null;
+}
+
+/* ---------------- 同步默认配置 ---------------- */
+
+/**
+ * 把当前基础配置整段写回某份已有配置：token、名称、节点来源都不动，
+ * 所以客户端里的订阅链接不需要重新导入。
+ */
+export type PullBaseResult =
+  | {
+      ok: true;
+      config: ConfigRecord;
+      notices: string[];
+      unchanged: boolean;
+      baseSeeded: boolean;
+    }
+  | { ok: false; reason: 'missing' | 'conflict' | 'invalid-base'; error?: string };
+
+export async function pullBaseIntoConfig(
+  env: Bindings,
+  id: string,
+  expectedUpdatedAt?: number | null,
+): Promise<PullBaseResult> {
+  const current = await getConfig(env, id);
+  if (!current) return { ok: false, reason: 'missing' };
+
+  const base = await loadBase(env);
+  const checked = validateConfig(base.yaml);
+  if (!checked.ok) {
+    return { ok: false, reason: 'invalid-base', error: `默认配置不是合法 YAML：${checked.error}` };
+  }
+  // 这份 YAML 会被整段替换，没有标记就等于把订阅的节点注入弄没，必须先拦住。
+  if (!hasProviderMarker(base.yaml)) {
+    return {
+      ok: false,
+      reason: 'invalid-base',
+      error: '默认配置缺少 # __PROXY_PROVIDERS__ 标记，套用后这份订阅会没有节点。请先在基础配置里补回该标记。',
+    };
+  }
+
+  if (current.yaml === base.yaml) {
+    return { ok: true, config: current, notices: [], unchanged: true, baseSeeded: base.seeded };
+  }
+
+  const written = await updateConfig(env, id, { yaml: base.yaml }, expectedUpdatedAt);
+  if (!written.ok) return { ok: false, reason: written.reason };
+
+  const updated = await getConfig(env, id);
+  if (!updated) return { ok: false, reason: 'missing' };
+
+  return {
+    ok: true,
+    config: updated,
+    notices: checked.notices,
+    unchanged: false,
+    baseSeeded: base.seeded,
+  };
 }
 
 /** 删除节点池前检查：有多少份配置正拿它当节点来源。 */

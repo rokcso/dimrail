@@ -16,6 +16,8 @@ import {
   nodePoolMembersPayloadSchema,
   nodePoolUpdateSchema,
   type OverviewResponse,
+  pullBaseSchema,
+  type PullBaseResponse,
   type RefreshResponse,
   type SaveResponse,
   type TokenResponse,
@@ -46,6 +48,7 @@ import {
   getConfig,
   listConfigs,
   loadBase,
+  pullBaseIntoConfig,
   regenerateToken,
   resetBase,
   saveBase,
@@ -80,7 +83,7 @@ import { fetchSubscription } from './subscription';
 import { validateConfig } from './validate';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' };
-const CONFIG_ID = /^\/api\/configs\/([A-Za-z0-9_-]{1,32})(\/token|\/preview)?$/;
+const CONFIG_ID = /^\/api\/configs\/([A-Za-z0-9_-]{1,32})(\/token|\/preview|\/pull-base)?$/;
 const AIRPORT_ID = /^\/api\/airports\/([A-Za-z0-9_-]{1,32})(\/refresh)?$/;
 const POOL_ID = /^\/api\/pools\/([A-Za-z0-9_-]{1,32})(\/nodes|\/reconcile)?$/;
 
@@ -542,6 +545,28 @@ async function routeApi(request: Request, env: Bindings, path: string): Promise<
     const token = await regenerateToken(env, id);
     if (!token) return json({ error: '配置不存在' }, 404);
     return json({ token } satisfies TokenResponse);
+  }
+
+  if (match?.[2] === '/pull-base') {
+    if (method !== 'POST') return methodNotAllowed();
+    const payload = pullBaseSchema.safeParse((await readJson(request)) ?? {});
+    if (!payload.success) return json({ error: '请求格式错误' }, 400);
+
+    const result = await pullBaseIntoConfig(env, id, payload.data.expectedUpdatedAt);
+    if (!result.ok) {
+      if (result.reason === 'missing') return json({ error: '配置不存在' }, 404);
+      if (result.reason === 'conflict') {
+        return json({ error: '配置已在别处修改，请刷新后重试' }, 409);
+      }
+      return json({ error: result.error ?? '默认配置不可用' }, 400);
+    }
+
+    return json({
+      config: result.config,
+      notices: result.notices,
+      unchanged: result.unchanged,
+      baseSeeded: result.baseSeeded,
+    } satisfies PullBaseResponse);
   }
 
   if (match?.[2] === '/preview') {

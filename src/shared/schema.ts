@@ -22,6 +22,12 @@ export const configCreateSchema = z.object({
   name: configNameSchema.optional(),
 });
 
+/** 把当下基础配置整段套用到某份已有配置上（订阅链接、token、名称都不变）。 */
+export const pullBaseSchema = z.object({
+  /** 客户端看到的配置版本，用于乐观并发检查 */
+  expectedUpdatedAt: z.number().int().nullable().optional(),
+});
+
 /**
  * 改内容、改名、换节点来源共用一个端点：都可选，但不能都空。
  * poolId 用 null 表示「全部节点」，与「没传这个字段」区分开。
@@ -118,6 +124,16 @@ export interface ConfigSummary {
 
 export interface ConfigDetail extends ConfigSummary {
   yaml: string;
+}
+
+/** 套用默认配置的结果：config 是写回后的完整记录。 */
+export interface PullBaseResponse {
+  config: ConfigDetail;
+  notices: string[];
+  /** 套用前后内容相同（默认配置本来就跟它一样） */
+  unchanged: boolean;
+  /** 基础配置还没被改过，读的是构建期模板 */
+  baseSeeded: boolean;
 }
 
 export interface ConfigListResponse {
