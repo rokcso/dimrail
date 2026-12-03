@@ -145,6 +145,41 @@ pnpm deploy
 
 之后改配置只需要打开 `/admin` 编辑保存。
 
+## 客户端部署前提（OpenClash / 路由器）
+
+模板里有几类字段是**客户端接管**的：OpenClash 会用面板开关覆写订阅里的同名段。
+在路由器上跑 Dimrail 订阅时先把这三项对齐，否则表现是「配置能加载、但一开门就挂」。
+
+| 前提 | 面板位置 | uci | 不对齐的症状 |
+|---|---|---|---|
+| DNS 查询走规则 | 运行状态 →「DNS 代理」= 开 | `openclash.config.enable_respect_rules=1` | `nameserver-policy` / `fallback` 指向的 `8.8.8.8`、`1.1.1.1` DoH 被直连墙掉 → `all DNS requests failed`，被 `fake-ip-filter` 排除的域名（github 等）解析全灭 |
+| 域名嗅探开 | 运行状态 →「域名嗅探」= 开 | `openclash.config.enable_meta_sniffer=1` | 模板的 `sniffer:` 段被压成 `enable: false`；拿真实 IP 的流量（`fake-ip-filter` 里的域名、IP 直连）无法按域名分流，只能靠 IP 规则兜底 |
+| 22 端口直连 | 无需设置（已在模板 `rules` 第一条） | —— | 丢这条规则时：机场普遍封 22 出站 → `kex_exchange_identification: Connection closed by remote host`，`git clone git@…` / `ssh` 全挂 |
+
+改完会自动重启内核。校验命令（在局域网任一机器上跑）：
+
+```bash
+dig +short github.com @<路由器 IP>      # 真实 IP（github 在 fake-ip-filter 里，需要真实地址给 SSH 用）
+dig +short www.baidu.com @<路由器 IP>   # 198.18.x（fake-ip 生效）
+ssh -T git@github.com                   # Hi <user>!
+```
+
+### 自定义 sniffer 参数
+
+OpenClash 会把面板开关展开成它自己的一份 `sniffer:` 段，模板里的嗅探参数因此不生效。
+想用自己的参数：把 [`configs/openclash_custom_sniffer.yaml`](configs/openclash_custom_sniffer.yaml)
+放到路由器的 `/etc/openclash/custom/openclash_custom_sniffer.yaml`，再打开合并开关（否则该文件不会被读取）：
+
+```bash
+uci set openclash.config.enable_meta_sniffer_custom=1
+uci commit openclash
+/etc/init.d/openclash restart
+```
+
+它只 `merge` `sniffer` 的顶层键，且订阅更新不会冲掉。
+
+FlClash 这类客户端直接吃订阅，不需要上面任何设置——模板本身就是按「客户端自己管端口 / TUN」的口径写的。
+
 ## 配置是怎么组装的
 
 `configs/clash.yaml` 是模板源。`pnpm gen` 在构建期做两件事：

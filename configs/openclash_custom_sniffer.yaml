@@ -1,0 +1,46 @@
+# Dimrail: OpenClash 自定义嗅探参数
+#
+# 用途：OpenClash 的「域名嗅探」开关会用它自己的一份 sniffer 段覆盖订阅里的 sniffer
+# 配置（configs/clash.yaml 里那段写了也没用）。把本文件放到路由器：
+#
+#   /etc/openclash/custom/openclash_custom_sniffer.yaml
+#
+# 并打开合并开关，OpenClash 启动时会把宿面下的 sniffer 顶层键 merge 进运行配置：
+#
+#   uci set openclash.config.enable_meta_sniffer_custom=1
+#   uci commit openclash
+#   /etc/init.d/openclash restart
+#
+# 合并在订阅更新后依然生效。注意 merge 是**顶层键覆盖**，所以整个 sniff /
+# skip-domain / force-domain 都要写全，不能只写想改的那一项。
+#
+# 与 configs/clash.yaml 保持同步：模板里改嗅探参数时，这里也要一起改。
+sniffer:
+  enable: true
+  # fake-ip 下域名本来就是从 fake-IP 表反查的，不需要强制映射；redir-host 才需要
+  force-dns-mapping: true
+  # 目标地址是纯 IP 的流量也进去嗅一嗅（IP 直连 / 别的设备自带 DNS 的场景）
+  parse-pure-ip: true
+  # 只嗅探、不篡改目标地址：避免把 SNI 里的域名当成新目标去做二次解析
+  override-destination: false
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: false
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+  # 这些域名的流量不要嗅探：把域号改成 IP 反而会出问题（Mijia / 远程管理类）
+  skip-domain:
+    - "Mijia Cloud"
+    - "dlg.io.mi.com"
+    - "+.push.apple.com"
+    - "+.oray.com"
+    - "+.sunlogin.net"
+  # 这些域名必须拿到域名才能正确分流（流媒体解锁依赖 SNI 对应的原始域名）
+  force-domain:
+    - "+.netflix.com"
+    - "+.nflxvideo.net"
+    - "+.amazonaws.com"
+    - "+.media.dssott.com"
