@@ -148,12 +148,13 @@ pnpm deploy
 ## 客户端部署前提（OpenClash / 路由器）
 
 模板里有几类字段是**客户端接管**的：OpenClash 会用面板开关覆写订阅里的同名段。
-在路由器上跑 Dimrail 订阅时先把这三项对齐，否则表现是「配置能加载、但一开门就挂」。
+在路由器上跑 Dimrail 订阅时先把这四项对齐，否则表现是「配置能加载、但一开门就挂」。
 
 | 前提 | 面板位置 | uci | 不对齐的症状 |
 |---|---|---|---|
 | DNS 查询走规则 | 运行状态 →「DNS 代理」= 开 | `openclash.config.enable_respect_rules=1` | `nameserver-policy` / `fallback` 指向的 `8.8.8.8`、`1.1.1.1` DoH 被直连墙掉 → `all DNS requests failed`，被 `fake-ip-filter` 排除的域名（github 等）解析全灭 |
 | 域名嗅探开 | 运行状态 →「域名嗅探」= 开 | `openclash.config.enable_meta_sniffer=1` | 模板的 `sniffer:` 段被压成 `enable: false`；拿真实 IP 的流量（`fake-ip-filter` 里的域名、IP 直连）无法按域名分流，只能靠 IP 规则兜底 |
+| 不要用面板自定义 DNS | 覆写设置 → DNS 设置 → 关闭「使用自定义 DNS 服务器」、「追加 WAN DNS」 | `openclash.config.enable_custom_dns=0`（配合 `append_wan_dns=0`） | 勾上时 OpenClash 用面板列表**整段替换** `nameserver` / `fallback`：把模板的 IP 字面量 DoH 改写成 `dns.google`、`cloudflare-dns.com` 这类域名形式，往 `default-nameserver` 掺 `1.1.1.1`、`8.8.8.8` 明文 53，并把已弃用的 `fallback-filter.geosite` 加回来 —— 正好回到模板注释里警告的「解析 DoH 服务器自己还要靠明文 53」路径 |
 | 22 端口直连 | 无需设置（已在模板 `rules` 第一条） | —— | 丢这条规则时：机场普遍封 22 出站 → `kex_exchange_identification: Connection closed by remote host`，`git clone git@…` / `ssh` 全挂 |
 
 改完会自动重启内核。校验命令（在局域网任一机器上跑）：
