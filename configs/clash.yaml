@@ -536,7 +536,13 @@ rule-providers:
 # ========== Rules ==========
 # 注意：特定域名规则放在前面，通用规则放在后面
 rules:
-  # ===== 特定域名规则（优先级最高）=====
+  # ===== 端口规则（优先级最高）=====
+  # 22 端口（SSH / git over SSH）一律直连：多数机场封 22 出站，走代理会在建连后
+  # 立刻被对端关闭（kex_exchange_identification: Connection closed by remote host）。
+  # 放在最前面，避免被后面的 DIRECT / 代理规则集抢走。
+  - DST-PORT,22,DIRECT
+
+  # ===== 特定域名规则 =====
   - DOMAIN-SUFFIX,ahrefs.com,默认线路
   - DOMAIN-SUFFIX,hq1.appsflyer.com,默认线路
   - DOMAIN-SUFFIX,larksuite.com,DIRECT

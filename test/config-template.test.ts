@@ -218,4 +218,12 @@ describe('configs/clash.yaml 的自洽性', () => {
     // google.list 里含 +.youtube.com，所以要排在流媒体之后，别把 YouTube 抢走
     expect(google).toBeGreaterThan(rules.indexOf('RULE-SET,youtube,流媒体'));
   });
+
+  it('22 端口必须直连且排在最前面', () => {
+    // 多数机场封 22 出站，走代理会在建连后被对端直接关掉
+    // （kex_exchange_identification: Connection closed by remote host），
+    // git over SSH / ssh 到服务器全挂。被任何前置规则抢走都会复发。
+    expect(rules[0]).toBe('DST-PORT,22,DIRECT');
+    expect(rules.filter((rule) => rule.startsWith('DST-PORT,22'))).toHaveLength(1);
+  });
 });
